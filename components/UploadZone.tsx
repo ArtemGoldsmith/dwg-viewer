@@ -27,6 +27,9 @@ export function UploadZone() {
 
         if (!res.ok) throw new Error(data.error ?? 'Conversion failed')
 
+        // Primary: localStorage (persists across tabs). Falls back to sessionStorage
+        // if localStorage throws (private browsing, quota exceeded). The viewer page
+        // reads localStorage ?? sessionStorage, so both paths are handled there.
         try {
           localStorage.setItem('dwg-viewer-data', JSON.stringify(data))
         } catch {
