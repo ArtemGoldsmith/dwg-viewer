@@ -7,6 +7,7 @@ import { tmpdir } from 'os'
 import { parseLayers } from '@/lib/parseLayers'
 
 const execFileAsync = promisify(execFile)
+const MAX_FILE_BYTES = 50 * 1024 * 1024 // 50 MB
 
 export async function POST(request: Request) {
   let inputPath: string | null = null
@@ -27,6 +28,10 @@ export async function POST(request: Request) {
       )
     }
 
+    if (file.size > MAX_FILE_BYTES) {
+      return Response.json({ error: 'File too large (max 50 MB)' }, { status: 413 })
+    }
+
     const id = randomUUID()
     inputPath = join(tmpdir(), `${id}.dwg`)
     outputPath = join(tmpdir(), `${id}.svg`)
@@ -36,25 +41,28 @@ export async function POST(request: Request) {
 
     await execFileAsync('dwg2svg', [inputPath, '-o', outputPath])
 
-    const svg = await readFile(outputPath, 'utf-8')
+    const svg = await readFile(outputPath, 'utf-8').catch(() => null)
+    if (!svg) {
+      return Response.json({ error: 'Conversion produced no output' }, { status: 500 })
+    }
+
     const layers = parseLayers(svg)
 
     return Response.json({ svg, layers, filename: file.name })
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Conversion failed'
+    const nodeErr = err instanceof Error ? (err as NodeJS.ErrnoException) : null
 
-    if (
-      message.includes('ENOENT') ||
-      message.includes('not found') ||
-      message.includes('dwg2svg')
-    ) {
+    if (nodeErr?.code === 'ENOENT' && nodeErr?.path === 'dwg2svg') {
       return Response.json(
         { error: 'dwg2svg not found. Install LibreDWG: brew install libredwg' },
         { status: 500 }
       )
     }
 
-    return Response.json({ error: message }, { status: 500 })
+    const stderr = nodeErr && 'stderr' in nodeErr ? (nodeErr as { stderr?: string }).stderr : undefined
+    if (stderr) console.error('[convert] dwg2svg stderr:', stderr)
+
+    return Response.json({ error: 'Conversion failed' }, { status: 500 })
   } finally {
     if (inputPath) await unlink(inputPath).catch(() => {})
     if (outputPath) await unlink(outputPath).catch(() => {})
